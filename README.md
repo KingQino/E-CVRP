@@ -1,6 +1,6 @@
 # E-CVRP
 
-This repository contains C++ implementations for solving the Electric Capacitated Vehicle Routing Problem (E-CVRP), including bilevel late acceptance hill climbing (B-LAHC), a budget-aware bilevel memetic algorithm (BA-BMA), and a two-stage upper-level ALNS with lower-level charging refinement.
+This repository contains C++ implementations for solving the Electric Capacitated Vehicle Routing Problem (E-CVRP), including bilevel late acceptance hill climbing (b-LAHC), a budget-aware bilevel memetic algorithm (BA-BMA), and a two-stage upper-level ALNS with lower-level charging refinement.
 
 ## Quick Start
 
@@ -22,6 +22,7 @@ Run:
 
 ```shell
 ./build/Run -alg lahc -ins E-n22-k4.evrp -log 1 -stp 0 -mth 1
+./build/Run -alg ma -ins E-n22-k4.evrp -log 1 -stp 0 -mth 1
 ```
 
 For all command-line options:
@@ -78,7 +79,7 @@ The repository includes WCCI2020, WCCI2020 extension, and EVRPTW-derived instanc
 }
 
 @article{qin2026budget,
-  title={A Budget-Aware Bilevel Memetic Algorithm for the Electric Capacitated Vehicle Routing Problem},
+  title={Learning Budget Allocation in a Bilevel Memetic Algorithm for the Electric Capacitated Vehicle Routing Problem},
   author={Qin, Yinghao and Zhang, Fangfang and Song, Zhongmin and Kim, Eun-Seok and Chen, Jun},
   note={Under review at IEEE Transactions on Evolutionary Computation},
   year={2026}
