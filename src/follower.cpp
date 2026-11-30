@@ -4,9 +4,12 @@
 
 #include "follower.hpp"
 #include <algorithm>
+#include <cmath>
 #include <list>
 #include <stack>
 #include <cassert>
+#include <limits>
+#include <vector>
 
 using namespace std;
 
@@ -17,13 +20,18 @@ Follower::Follower(Case* instance, Preprocessor* preprocessor) {
     route_cap = preprocessor->route_cap_;
     node_cap = preprocessor->node_cap_;
 
+    // Charged routes are longer than upper-level routes (stations are inserted), so the lower-level
+    // route rows get their own capacity. An upper route has at most node_cap nodes and the standard
+    // follower inserts at most one station per edge, so 2 * node_cap always suffices; the final
+    // refinement checks the length and falls back to one station per edge if its placement would not fit.
+    lower_node_cap = 2 * node_cap;
     prepare_temp_buffers(node_cap);
 
     this->num_routes = 0;
     this->lower_routes = new int *[route_cap];
     for (int i = 0; i < route_cap; ++i) {
-        this->lower_routes[i] = new int [node_cap];
-        memset(this->lower_routes[i], 0, sizeof(int) * node_cap);
+        this->lower_routes[i] = new int [lower_node_cap];
+        memset(this->lower_routes[i], 0, sizeof(int) * lower_node_cap);
     }
     this->lower_num_nodes_per_route = new int [route_cap];
     memset(this->lower_num_nodes_per_route, 0, sizeof(int) * route_cap);
@@ -124,11 +132,11 @@ void Follower::run(const PartialSolution* partial_sol) {
 
             const int last = num_routes - 1;
             if (idx2 != last) {
-                memcpy(lower_routes[idx2], lower_routes[last], sizeof(int) * node_cap);
+                memcpy(lower_routes[idx2], lower_routes[last], sizeof(int) * lower_node_cap);
                 lower_num_nodes_per_route[idx2] = lower_num_nodes_per_route[last];
                 lower_cost_per_route[idx2] = lower_cost_per_route[last];
             }
-            memset(lower_routes[last], 0, sizeof(int) * node_cap);
+            memset(lower_routes[last], 0, sizeof(int) * lower_node_cap);
             lower_num_nodes_per_route[last] = 0;
             lower_cost_per_route[last] = 0.0;
             num_routes--;
@@ -142,11 +150,11 @@ void Follower::run(const PartialSolution* partial_sol) {
 
             const int last = num_routes - 1;
             if (idx1 != last) {
-                memcpy(lower_routes[idx1], lower_routes[last], sizeof(int) * node_cap);
+                memcpy(lower_routes[idx1], lower_routes[last], sizeof(int) * lower_node_cap);
                 lower_num_nodes_per_route[idx1] = lower_num_nodes_per_route[last];
                 lower_cost_per_route[idx1] = lower_cost_per_route[last];
             }
-            memset(lower_routes[last], 0, sizeof(int) * node_cap);
+            memset(lower_routes[last], 0, sizeof(int) * lower_node_cap);
             lower_num_nodes_per_route[last] = 0;
             lower_cost_per_route[last] = 0.0;
             num_routes--;
@@ -222,7 +230,13 @@ void Follower::load_individual(const Individual* ind) {
     for (int i = 0; i < num_routes; ++i) {
         this->lower_num_nodes_per_route[i] = ind->num_nodes_per_route[i];
 
-        memcpy(this->lower_routes[i], ind->routes[i], sizeof(int) * node_cap);
+        // An individual may use a smaller node capacity than the follower (e.g. MA's population);
+        // copy its whole row and clear the remainder.
+        const int copied = std::min(node_cap, ind->node_cap);
+        memcpy(this->lower_routes[i], ind->routes[i], sizeof(int) * copied);
+        if (copied < lower_node_cap) {
+            memset(this->lower_routes[i] + copied, 0, sizeof(int) * (lower_node_cap - copied));
+        }
     }
 }
 
@@ -251,11 +265,13 @@ double Follower::eval_simple_enum_cost(const int* route, const int length) const
         return total_distance;
     }
 
-    const int lower_bound = static_cast<int>(total_distance / preprocessor->max_cruise_distance_);
-    const int upper_bound = static_cast<int>(total_distance / preprocessor->max_cruise_distance_ + 1);
+    // Station counts as in the paper: l_min = ceil(f_U / (Q_b / h)) - 1, then l_min and l_min + 1.
+    const int lower_bound = static_cast<int>(std::ceil(total_distance / preprocessor->max_cruise_distance_)) - 1;
+    const int upper_bound = lower_bound + 1;
 
     double final_cost = std::numeric_limits<double>::max();
 
+    // Same rule as insert_station_by_simple_enum (see se_compare_station_counts).
     for (int k = lower_bound; k <= upper_bound; ++k) {
         recursive_charging_placement(
             0, k,
@@ -268,12 +284,30 @@ double Follower::eval_simple_enum_cost(const int* route, const int length) const
             temp_accumulated_distance
         );
 
-        if (final_cost != std::numeric_limits<double>::max()) {
-            break;
+        if (!se_compare_station_counts && final_cost != std::numeric_limits<double>::max()) {
+            break;  // original behaviour: stop at the first feasible station count
         }
     }
 
     return (final_cost != std::numeric_limits<double>::max()) ? final_cost : -1.0;
+}
+
+// Cheapest-detour station reachable within max_dis from `from` and within the full range of `to`
+// (same selection as Preprocessor::get_best_and_feasible_station), with every distance read charged.
+int Follower::best_feasible_station_charged(const int from, const int to, const double max_dis) const {
+    int target_station = -1;
+    double min_dis = std::numeric_limits<double>::max();
+    for (const int station : preprocessor->station_ids_) {
+        if (station == from || station == to) continue;
+        const double to_station = instance->get_distance(from, station);
+        const double from_station = instance->get_distance(station, to);
+        if (to_station < max_dis && min_dis > to_station + from_station
+            && from_station < preprocessor->max_cruise_distance_) {
+            target_station = station;
+            min_dis = to_station + from_station;
+        }
+    }
+    return target_station;
 }
 
 double Follower::eval_remove_enum_cost(const int* route, const int length) const {
@@ -291,7 +325,7 @@ double Follower::eval_remove_enum_cost(const int* route, const int length) const
             allowed_dis -= instance->get_distance(temp_station_inserted.back().station_id, temp_route[i]);
         }
 
-        const int station = preprocessor->get_best_and_feasible_station(
+        const int station = best_feasible_station_charged(
             temp_route[i], temp_route[i + 1], allowed_dis
         );
         if (station == -1) return -1.0;
@@ -379,12 +413,18 @@ double Follower::insert_station_by_simple_enum(int* repaired_route, int& repaire
 
 
     // Compute lower and upper bound for number of stations
-    const int lower_bound = static_cast<int>(total_distance / preprocessor->max_cruise_distance_);
-    const int upper_bound = static_cast<int>(total_distance / preprocessor->max_cruise_distance_ + 1);
+    // Station counts as in the paper: l_min = ceil(f_U / (Q_b / h)) - 1, then l_min and l_min + 1.
+    const int lower_bound = static_cast<int>(std::ceil(total_distance / preprocessor->max_cruise_distance_)) - 1;
+    const int upper_bound = lower_bound + 1;
 
     double final_cost = numeric_limits<double>::max();
 
+    // With se_compare_station_counts, both l_min and l_min + 1 stations are tried and the cheaper placement is
+    // kept (final_cost carries the best over both counts); stopping at the first feasible count can miss a much
+    // cheaper placement with one more station (e.g. R103-10: 2 stations 170.22 vs 3 stations 160.41).
+    // Without it, the enumeration stops at the first feasible count (original B-LAHC behaviour).
     for (int i = lower_bound; i <= upper_bound; ++i) {
+        const double cost_before = final_cost;
         recursive_charging_placement(
             0,
             i,
@@ -396,7 +436,7 @@ double Follower::insert_station_by_simple_enum(int* repaired_route, int& repaire
             length,
             temp_accumulated_distance);
 
-        if (final_cost != numeric_limits<double>::max()) {
+        if (final_cost < cost_before) {
             // Build repaired route with inserted stations
             int current_index = 0;
             int idx = 0;
@@ -418,8 +458,10 @@ double Follower::insert_station_by_simple_enum(int* repaired_route, int& repaire
             const int remaining_elements_to_copy = length - idx;
             memcpy(&repaired_route[current_index], &temp_route[idx], remaining_elements_to_copy * sizeof(int));
             repaired_length = current_index + remaining_elements_to_copy;
+        }
 
-            break;
+        if (!se_compare_station_counts && final_cost != numeric_limits<double>::max()) {
+            break;  // original behaviour: stop at the first feasible station count
         }
     }
 
@@ -439,7 +481,7 @@ double Follower::insert_station_by_remove_enum(int* repaired_route, int& repaire
             allowed_dis -= instance->get_distance(temp_station_inserted.back().station_id, temp_route[i]);
         }
 
-        const int station = preprocessor->get_best_and_feasible_station(temp_route[i], temp_route[i + 1], allowed_dis);
+        const int station = best_feasible_station_charged(temp_route[i], temp_route[i + 1], allowed_dis);
         if (station == -1) return -1;
         temp_station_inserted.push_back({i, station});
     }
@@ -579,10 +621,10 @@ void Follower::recursive_charging_placement(const int m_len, const int n_len, in
                 const int second_node = route[chosen_pos[j] + 1];
                 const int station = preprocessor->best_station_[first_node][second_node];
 
-                // side nodes to the best station has been cached
+                // Every distance read is charged (WCCI2020 rule: each read costs 1/n of an evaluation).
                 dis_sum -= instance->get_distance(first_node, second_node);
-                dis_sum += instance->distances_[first_node][station];
-                dis_sum += instance->distances_[station][second_node];
+                dis_sum += instance->get_distance(first_node, station);
+                dis_sum += instance->get_distance(station, second_node);
             }
             if (dis_sum < final_cost) {
                 final_cost = dis_sum;
@@ -601,14 +643,14 @@ void Follower::recursive_charging_placement(const int m_len, const int n_len, in
             const int station = preprocessor->best_station_[first_node][second_node]; // has been cached
 
             if (cur_upper_bound == s.n_len) {
-                const double one_dis = instance->distances_[first_node][station];
+                const double one_dis = instance->get_distance(first_node, station);
                 if (accumulated_distance[s.i] + one_dis > preprocessor->max_cruise_distance_) {
                     should_pop = true;
                 }
             } else {
                 const int last_pos = chosen_pos[cur_upper_bound - s.n_len - 1];
                 const double one_dis = instance->get_distance(route[last_pos + 1], preprocessor->best_station_[route[last_pos]][route[last_pos + 1]]);
-                const double two_dis = instance->distances_[first_node][station];
+                const double two_dis = instance->get_distance(first_node, station);
 
                 const double dist = accumulated_distance[s.i] - accumulated_distance[last_pos + 1];
                 if (dist + one_dis + two_dis > preprocessor->max_cruise_distance_) {
@@ -618,7 +660,7 @@ void Follower::recursive_charging_placement(const int m_len, const int n_len, in
 
             if (!should_pop && s.n_len == 1) {
                 const double one_dis = accumulated_distance[length - 1] - accumulated_distance[s.i + 1]
-                                + instance->distances_[station][route[s.i + 1]];
+                                + instance->get_distance(station, route[s.i + 1]);
                 if (one_dis > preprocessor->max_cruise_distance_) {
                     s.i++;
                     continue;
@@ -637,6 +679,162 @@ void Follower::recursive_charging_placement(const int m_len, const int n_len, in
     }
 }
 
+namespace {
+
+// Optimal charging-station placement for a fixed customer sequence (shortest path).
+//
+// The vehicle recharges fully at every station, so the route splits into independent pieces between
+// charging points, and a placement is feasible iff every piece is within the cruise range. A label is
+// "charged at station s, which is inserted on edge e = (route[e], route[e + 1])", with the shortest
+// distance travelled from the start depot. Labels are processed edge by edge; inside one edge a vehicle
+// may also drive from one station straight to another, so several consecutive stations between two
+// customers are allowed. Any number of stations is allowed, and among placements of equal cost the one
+// with fewer stations is kept. Time O(edges * (window * S^2 + S^2)) with S stations.
+class ChargingPlacementDp {
+public:
+    struct Placement {
+        double cost = std::numeric_limits<double>::max();  // max if there is no feasible placement
+        std::vector<int> edge;     // edge index of each inserted station, in route order
+        std::vector<int> station;  // inserted station ids, in route order
+    };
+
+    ChargingPlacementDp(Case& instance, const Preprocessor& preprocessor, const int* route,
+                        const int length, const std::vector<double>& accumulated_distance)
+        : route_(route),
+          edges_(length - 1),
+          stations_(instance.num_station_),
+          range_(preprocessor.max_cruise_distance_),
+          accumulated_(accumulated_distance),
+          station_ids_(preprocessor.station_ids_) {
+        to_station_.resize(static_cast<size_t>(edges_) * stations_);
+        from_station_.resize(static_cast<size_t>(edges_) * stations_);
+        for (int e = 0; e < edges_; ++e) {
+            for (int s = 0; s < stations_; ++s) {
+                to_station_[index(e, s)] = instance.get_distance(route_[e], station_ids_[s]);
+                from_station_[index(e, s)] = instance.get_distance(station_ids_[s], route_[e + 1]);
+            }
+        }
+        between_stations_.resize(static_cast<size_t>(stations_) * stations_);
+        for (int q = 0; q < stations_; ++q) {
+            for (int s = 0; s < stations_; ++s) {
+                between_stations_[static_cast<size_t>(q) * stations_ + s] =
+                    q == s ? 0.0 : instance.get_distance(station_ids_[q], station_ids_[s]);
+            }
+        }
+    }
+
+    Placement solve() const {
+        Placement best;
+        if (edges_ <= 0 || stations_ <= 0) return best;
+
+        const size_t labels = static_cast<size_t>(edges_) * stations_;
+        std::vector<double> distance(labels, kUnreached);
+        std::vector<int> count(labels, 0);
+        std::vector<int> parent(labels, -1);  // previous label, -1 = start depot
+        const double total = accumulated_.back();
+        int best_label = -1;
+        int best_count = 0;
+
+        for (int e = 0; e < edges_; ++e) {
+            // Arrive at a station on edge e from the start depot or from a station on an earlier edge.
+            for (int s = 0; s < stations_; ++s) {
+                const size_t at = index(e, s);
+                if (accumulated_[e] + to_station_[at] <= range_) {
+                    relax(distance, count, parent, at, accumulated_[e] + to_station_[at], 1, -1);
+                }
+                for (int i = e - 1; i >= 0; --i) {
+                    const double between = accumulated_[e] - accumulated_[i + 1];
+                    if (between > range_) break;  // earlier edges are even further away
+                    for (int q = 0; q < stations_; ++q) {
+                        const size_t from = index(i, q);
+                        if (distance[from] == kUnreached) continue;
+                        const double piece = from_station_[from] + between + to_station_[at];
+                        if (piece > range_) continue;
+                        relax(distance, count, parent, at, distance[from] + piece, count[from] + 1,
+                              static_cast<int>(from));
+                    }
+                }
+            }
+            // Station-to-station moves inside edge e (Dijkstra over the stations of this edge).
+            std::vector<char> settled(stations_, 0);
+            for (int round = 0; round < stations_; ++round) {
+                int q = -1;
+                for (int s = 0; s < stations_; ++s) {
+                    const size_t at = index(e, s);
+                    if (settled[s] || distance[at] == kUnreached) continue;
+                    if (q < 0 || better(distance[at], count[at], distance[index(e, q)], count[index(e, q)])) q = s;
+                }
+                if (q < 0) break;
+                settled[q] = 1;
+                const size_t from = index(e, q);
+                for (int s = 0; s < stations_; ++s) {
+                    if (settled[s]) continue;
+                    const double hop = between_stations_[static_cast<size_t>(q) * stations_ + s];
+                    if (hop > range_) continue;
+                    relax(distance, count, parent, index(e, s), distance[from] + hop, count[from] + 1,
+                          static_cast<int>(from));
+                }
+            }
+            // Finish at the end depot from a station on edge e.
+            for (int s = 0; s < stations_; ++s) {
+                const size_t at = index(e, s);
+                if (distance[at] == kUnreached) continue;
+                const double piece = from_station_[at] + total - accumulated_[e + 1];
+                if (piece > range_) continue;
+                const double cost = distance[at] + piece;
+                if (best_label < 0 || better(cost, count[at], best.cost, best_count)) {
+                    best.cost = cost;
+                    best_count = count[at];
+                    best_label = static_cast<int>(at);
+                }
+            }
+        }
+        if (best_label < 0) return best;
+
+        for (int label = best_label; label >= 0; label = parent[label]) {
+            best.edge.push_back(label / stations_);
+            best.station.push_back(station_ids_[label % stations_]);
+        }
+        std::reverse(best.edge.begin(), best.edge.end());
+        std::reverse(best.station.begin(), best.station.end());
+        return best;
+    }
+
+private:
+    static constexpr double kUnreached = std::numeric_limits<double>::infinity();
+    static constexpr double kTieTolerance = 1e-9;
+
+    const int* route_;
+    int edges_;
+    int stations_;
+    double range_;
+    const std::vector<double>& accumulated_;
+    const std::vector<int>& station_ids_;
+    std::vector<double> to_station_;
+    std::vector<double> from_station_;
+    std::vector<double> between_stations_;
+
+    size_t index(const int e, const int s) const { return static_cast<size_t>(e) * stations_ + s; }
+
+    // Shorter distance first; on (near) equal distance, fewer stations.
+    static bool better(const double distance, const int count, const double other_distance, const int other_count) {
+        if (distance < other_distance - kTieTolerance) return true;
+        if (distance > other_distance + kTieTolerance) return false;
+        return count < other_count;
+    }
+
+    static void relax(std::vector<double>& distance, std::vector<int>& count, std::vector<int>& parent,
+                      const size_t at, const double value, const int stations, const int from) {
+        if (distance[at] == kUnreached || better(value, stations, distance[at], count[at])) {
+            distance[at] = value;
+            count[at] = stations;
+            parent[at] = from;
+        }
+    }
+};
+
+} // namespace
+
 double Follower::insert_station_by_all_enumeration(int* repaired_route, int& repaired_length) const {
     const int original_length = repaired_length;
     std::vector<int> route(repaired_route, repaired_route + original_length);
@@ -648,86 +846,28 @@ double Follower::insert_station_by_all_enumeration(int* repaired_route, int& rep
         return accumulated_distance.back();
     }
 
-    const int lower_bound = static_cast<int>(std::floor(accumulated_distance.back() / preprocessor->max_cruise_distance_));
-    const int upper_bound = static_cast<int>(std::ceil(accumulated_distance.back() / preprocessor->max_cruise_distance_));
-
-    std::vector<int> chosen_pos(original_length, 0);
-    std::vector<int> chosen_sta(original_length, 0);
-    ChargingMeta best_meta;
-    best_meta.cost = std::numeric_limits<double>::max();
-
-    const auto try_station_count = [&](const int station_count) {
-        double iter_cost = std::numeric_limits<double>::max();
-        ChargingMeta iter_meta = try_enumerate_n_stations_to_route(
-            0,
-            station_count,
-            chosen_sta.data(),
-            chosen_pos.data(),
-            iter_cost,
-            station_count,
-            route.data(),
-            original_length,
-            accumulated_distance);
-
-        if (iter_cost != std::numeric_limits<double>::max() && iter_meta.cost < best_meta.cost) {
-            best_meta = std::move(iter_meta);
-        }
-
-        return iter_cost != std::numeric_limits<double>::max();
-    };
-
-    const auto materialize_best_meta = [&]() {
-        std::memcpy(repaired_route, route.data(), sizeof(int) * original_length);
-        repaired_length = original_length;
-        for (int k = best_meta.num_stations - 1; k >= 0; --k) {
-            const int insert_pos = best_meta.chosen_pos[k] + 1;
-            for (int i = repaired_length; i > insert_pos; --i) {
-                repaired_route[i] = repaired_route[i - 1];
-            }
-            repaired_route[insert_pos] = best_meta.chosen_sta[k];
-            ++repaired_length;
-        }
-
-        return best_meta.cost;
-    };
-
-    // Preserve the original exact refinement range first to avoid perturbing instances that already work well.
-    for (int k = lower_bound; k <= upper_bound; ++k) {
-        try_station_count(k);
-    }
-    if (best_meta.cost != std::numeric_limits<double>::max()) {
-        return materialize_best_meta();
-    }
-
-    // Only if the original range fails, use a feasible remove-enum route to extend the station-count search safely.
-    std::vector<int> feasible_bound_route(node_cap, 0);
-    std::memcpy(feasible_bound_route.data(), repaired_route, sizeof(int) * original_length);
-    int feasible_bound_length = original_length;
-    const double feasible_bound_cost = insert_station_by_remove_enum(
-        feasible_bound_route.data(), feasible_bound_length);
-
-    if (feasible_bound_cost >= 0) {
-        const int feasible_upper_bound = feasible_bound_length - original_length;
-        const int expanded_lower_bound = upper_bound + 1;
-        int first_feasible_k = -1;
-
-        for (int k = expanded_lower_bound; k <= feasible_upper_bound; ++k) {
-            if (try_station_count(k)) {
-                first_feasible_k = k;
-                break;
+    // Optimal placement over any number of stations, including consecutive stations on one edge.
+    const ChargingPlacementDp placement(*instance, *preprocessor, route.data(), original_length, accumulated_distance);
+    const ChargingPlacementDp::Placement best = placement.solve();
+    if (best.cost != std::numeric_limits<double>::max()
+        && original_length + static_cast<int>(best.edge.size()) <= lower_node_cap) {
+        repaired_length = 0;
+        size_t next = 0;
+        for (int i = 0; i < original_length; ++i) {
+            repaired_route[repaired_length++] = route[i];
+            while (next < best.edge.size() && best.edge[next] == i) {
+                repaired_route[repaired_length++] = best.station[next++];
             }
         }
-
-        if (first_feasible_k != -1) {
-            for (int k = first_feasible_k + 1; k <= feasible_upper_bound; ++k) {
-                try_station_count(k);
-            }
-            return materialize_best_meta();
+        double cost = 0.0;
+        for (int i = 1; i < repaired_length; ++i) {
+            cost += instance->get_distance(repaired_route[i - 1], repaired_route[i]);
         }
+        return cost;
     }
 
-    // Fall back to the standard follower path as a safety net when exact refinement still fails.
-    std::vector<int> standard_fallback_route(node_cap, 0);
+    // No feasible placement exists; keep the standard follower path as a safety net.
+    std::vector<int> standard_fallback_route(lower_node_cap, 0);
     std::memcpy(standard_fallback_route.data(), repaired_route, sizeof(int) * original_length);
     int standard_fallback_length = original_length;
     double standard_fallback_cost = insert_station_by_simple_enum(
@@ -745,110 +885,6 @@ double Follower::insert_station_by_all_enumeration(int* repaired_route, int& rep
     std::memcpy(repaired_route, standard_fallback_route.data(), sizeof(int) * standard_fallback_length);
     repaired_length = standard_fallback_length;
     return standard_fallback_cost;
-}
-
-ChargingMeta Follower::try_enumerate_n_stations_to_route(const int m_len, const int n_len, int *chosen_sta,
-    int *chosen_pos, double &cost, const int cur_upper_bound, const int *route, const int length,
-    const vector<double> &accumulated_distance) const {
-
-    ChargingMeta meta;
-    meta.cost = std::numeric_limits<double>::max();
-
-    // This structure is used in the "enumerate stations"
-    struct State {
-        int m_len{}, n_len{}, i{}, stationIdx{}; // Current state variables
-    };
-
-    stack<State> stk;
-
-    // Push the initial state
-    stk.push({m_len, n_len, m_len, 0});
-
-    while (!stk.empty()) {
-        auto& s = stk.top(); // Get the current state
-
-        // If n_len == 0, evaluate the solution
-        if (s.n_len == 0) {
-            stk.pop(); // Backtrack
-            bool feasible = true;
-            double piece_distance = accumulated_distance[chosen_pos[0]] + instance->get_distance(route[chosen_pos[0]], chosen_sta[0]);
-            if (piece_distance > preprocessor->max_cruise_distance_) feasible = false;
-
-            for (int k = 1; feasible && k < cur_upper_bound; k++) {
-                piece_distance = accumulated_distance[chosen_pos[k]] - accumulated_distance[chosen_pos[k - 1] + 1];
-                piece_distance += instance->get_distance(chosen_sta[k - 1], route[chosen_pos[k - 1] + 1]);
-                piece_distance += instance->get_distance(chosen_sta[k], route[chosen_pos[k]]);
-                if (piece_distance > preprocessor->max_cruise_distance_) feasible = false;
-            }
-
-            piece_distance = accumulated_distance.back() - accumulated_distance[chosen_pos[cur_upper_bound - 1] + 1];
-            piece_distance += instance->get_distance(route[chosen_pos[cur_upper_bound - 1] + 1], chosen_sta[cur_upper_bound - 1]);
-            if (piece_distance > preprocessor->max_cruise_distance_) feasible = false;
-
-            if (feasible) {
-                double total_distance = accumulated_distance.back();
-                for (int k = 0; k < cur_upper_bound; k++) {
-                    const int first_node = route[chosen_pos[k]];
-                    const int second_node = route[chosen_pos[k] + 1];
-                    total_distance -= instance->get_distance(first_node, second_node);
-                    total_distance += instance->get_distance(first_node, chosen_sta[k]);
-                    total_distance += instance->get_distance(chosen_sta[k], second_node);
-                }
-                // produce the repaired route
-                if (total_distance < cost) {
-                    cost = total_distance;
-                    meta.cost = cost;
-                    meta.num_stations = cur_upper_bound;
-                    meta.chosen_pos.assign(chosen_pos, chosen_pos + meta.num_stations);
-                    meta.chosen_sta.assign(chosen_sta, chosen_sta + meta.num_stations);
-                }
-            }
-            continue;
-        }
-
-        // Iterate through route positions
-        if (s.i <= length - 1 - s.n_len) {
-            if (cur_upper_bound == s.n_len) {
-                if (accumulated_distance[s.i] >= preprocessor->max_cruise_distance_) {
-                    s.i++;
-                    continue;
-                }
-            } else {
-                if (accumulated_distance[s.i] - accumulated_distance[chosen_pos[cur_upper_bound - s.n_len - 1] + 1] >= preprocessor->max_cruise_distance_) {
-                    s.i++;
-                    continue;
-                }
-            }
-
-            if (s.n_len == 1) {
-                if (accumulated_distance.back() - accumulated_distance[s.i + 1] >= preprocessor->max_cruise_distance_) {
-                    s.i++;
-                    continue;
-                }
-            }
-
-            // Iterate through stations
-            while (s.stationIdx < instance->num_station_) {
-                chosen_sta[cur_upper_bound - s.n_len] = preprocessor->station_ids_[s.stationIdx];
-                chosen_pos[cur_upper_bound - s.n_len] = s.i;
-
-                // Push the next state for further exploration
-                stk.push({s.i + 1, s.n_len - 1, s.i + 1, 0});
-                s.stationIdx++;
-                break; // Go deeper
-            }
-
-            // If all stations are processed for the current position
-            if (s.stationIdx == instance->num_station_) {
-                s.stationIdx = 0; // Reset for the next iteration
-                s.i++;            // Move to the next route position
-            }
-        } else {
-            stk.pop(); // Backtrack if no more positions are left
-        }
-    }
-
-    return meta;
 }
 
 std::ostream& operator<<(std::ostream& os, const Follower& follower) {

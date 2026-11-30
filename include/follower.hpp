@@ -45,11 +45,17 @@ public:
     /* Auxiliary data structures to run the follower (i.e., lower optimisation) algorithm */
     int route_cap;                         // the maximum number of routes
     int node_cap;                          // the maximum number of nodes in a route
+    int lower_node_cap;                    // capacity of each lower_routes row (charged route: nodes + stations)
     int num_routes;                        // Number of routes
     int** lower_routes;                    // the routing + charging solution
     int*  lower_num_nodes_per_route;       // the node number of each route in the lower-level solution
     double* lower_cost_per_route;          // the cost of each route in the lower-level solution
     double lower_cost;                     // the lower cost of the solution, i.e., the total distance of all complete routes
+
+    // Simple enumeration (SE) station counts. false (default): try l_min, then l_min + 1 only if no placement
+    // with l_min stations is feasible (original B-LAHC behaviour, used by LAHC and TwoStageAlns).
+    // true: evaluate both l_min and l_min + 1 and keep the cheaper placement (used by MA).
+    bool se_compare_station_counts = false;
 
     Follower(Case* instance, Preprocessor* preprocessor);
     ~Follower();
@@ -59,7 +65,7 @@ public:
     void export_individual(Individual* ind) const;   // export the individual from the follower, i.e., update lower_cost
     void run(Individual* ind);                       // run the follower decision for the given complete solution
     void run(const PartialSolution* partial_sol);    // run the follower decision for the given partial solution
-    void refine(Individual* ind);                    // refine the final solution by enumerating all possible charging visits
+    void refine(Individual* ind);                    // refine the final solution with the optimal charging visits per route
     void run_with_variables(Individual* ind);        // run the follower decision with intermediate variables (e.g., lower_routes)
 
     // Evaluate-only (do NOT write stations into the given route)
@@ -67,12 +73,12 @@ public:
     double eval_remove_enum_cost(const int* route, int length) const;
 
     double insert_station_by_simple_enum(int* repaired_route, int& repaired_length) const;
+    int best_feasible_station_charged(int from, int to, double max_dis) const;  // RE station choice, reads charged
     double insert_station_by_remove_enum(int* repaired_route, int& repaired_length) const;
     void recursive_charging_placement(int m_len, int n_len, int* chosen_pos, int* best_chosen_pos, double& final_cost,
         int cur_upper_bound, const int* route, int length, const double* accumulated_distance) const;
+    // Optimal charging placement for the final refinement (shortest path over any number of stations).
     double insert_station_by_all_enumeration(int* repaired_route, int& repaired_length) const;
-    ChargingMeta try_enumerate_n_stations_to_route(int m_len, int n_len, int* chosen_sta, int* chosen_pos, double& cost,
-        int cur_upper_bound, const int* route, int length, const std::vector<double>& accumulated_distance) const;
 
     friend std::ostream& operator<<(std::ostream& os, const Follower& follower);
 };
