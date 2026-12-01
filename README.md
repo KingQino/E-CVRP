@@ -72,7 +72,7 @@ The repository includes WCCI2020, WCCI2020 extension, and EVRPTW-derived instanc
 
 @inproceedings{qin2026instance,
   title={Instance-Aware Parameter Configuration in Bilevel Late Acceptance Hill Climbing for the Electric Capacitated Vehicle Routing Problem},
-  author={Qin, Yinghao and Wang, Xinwei and Chen, Jun and Bazargani, Mosab},
+  author={Qin, Yinghao and Wang, Xinwei and Bazargani, Mosab and Chen, Jun},
   booktitle={2026 IEEE Congress on Evolutionary Computation (CEC)},
   pages={1--7},
   year={2026},
