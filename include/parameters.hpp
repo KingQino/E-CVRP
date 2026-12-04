@@ -45,6 +45,7 @@ struct Parameters {
     double ma_pure_immigrant_ratio;     // MA: share of pure random-immigrant offspring
     double ma_unrestricted_credit_rho;  // MA: Elite Unrestricted credit earned per ordinary local-search distance call (rho)
     LocalSearchDepthProfile ma_ls_depth;// MA: coupled weak/medium/strong depth profile
+    bool ma_model_log;                  // MA online policy with -log 1: write the final learner models to intensity-model.tsv
     double ma_action_cost_weight;       // MA: weight of the predicted-cost term in the online learner's action score
 
     // TwoStageAlns parameters
@@ -90,6 +91,7 @@ struct Parameters {
         ma_unrestricted_credit_rho = 0.20;
         ma_ls_depth = LocalSearchDepthProfile::D5;
         ma_action_cost_weight = 0.02;
+        ma_model_log = false;
 
         alns_start_deviation = 0.0167;
         alns_decay = 0.99;

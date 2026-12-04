@@ -100,6 +100,7 @@ Ma::Ma(const int seed, Case* instance, Preprocessor* preprocessor)
     ls_depth_profile = params.ma_ls_depth;
     ls_depth_config = local_search_depth_config(params.ma_ls_depth);
     action_cost_weight = params.ma_action_cost_weight;
+    model_log = params.ma_model_log;
     unrestricted_credit_rho = params.ma_unrestricted_credit_rho;
     parent_pool_ratio = params.ma_parent_pool_ratio;
     verified_upper_ratio = params.ma_verified_upper_ratio;
@@ -155,9 +156,33 @@ double Ma::run() {
         close_log_for_evolution();
         close_log_for_local_search();
         save_log_for_solution();
+        if (model_log) write_intensity_model();
     }
 
     return verified_best->lower_cost;
+}
+
+// Final reward and log-cost coefficients of each action model. The standardized effect of a feature is its
+// coefficient times the standard deviation of the feature over the observations the model was updated with.
+void Ma::write_intensity_model() const {
+    if (ls_policy != LocalSearchPolicy::OnlineIndividual) return;
+    const fs::path directory = log_directory();
+    create_directories_if_not_exists(directory);
+    std::ofstream out(directory / "intensity-model.tsv");
+    out << "action\tfeature\tobservations\tfeature_mean\tfeature_std\treward_coefficient\t"
+           "reward_standardized_effect\tlog_cost_coefficient\tlog_cost_standardized_effect\n";
+    const auto& names = LinearUcbModel::feature_names();
+    for (const auto& snapshot : action_learner.model_snapshots()) {
+        for (std::size_t feature = 0; feature < LinearUcbModel::FEATURE_COUNT; ++feature) {
+            const double sd = snapshot.feature_standard_deviations[feature];
+            out << std::setprecision(12)
+                << local_search_action_name(snapshot.action) << "\t" << names[feature] << "\t"
+                << snapshot.observations << "\t" << snapshot.feature_means[feature] << "\t" << sd << "\t"
+                << snapshot.reward_coefficients[feature] << "\t" << snapshot.reward_coefficients[feature] * sd << "\t"
+                << snapshot.log_cost_coefficients[feature] << "\t" << snapshot.log_cost_coefficients[feature] * sd
+                << "\n";
+        }
+    }
 }
 
 bool Ma::within_budget() const {

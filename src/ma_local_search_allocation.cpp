@@ -216,6 +216,24 @@ void LinearUcbModel::update(
     coefficients = multiply(inverse_gram, targets);
 }
 
+const LinearUcbModel::FeatureVector& LinearUcbModel::coefficient_values() const {
+    return coefficients;
+}
+
+LinearUcbModel::FeatureVector LinearUcbModel::feature_values(
+    const LocalSearchAllocationContext& context) {
+    return features(context);
+}
+
+const std::array<const char*, LinearUcbModel::FEATURE_COUNT>& LinearUcbModel::feature_names() {
+    static const std::array<const char*, FEATURE_COUNT> names = {
+        "intercept", "quality_gap", "adjacency_distance", "budget_progress", "gamma_margin",
+        "upper_stagnation", "lower_stagnation", "population_dispersion", "recent_gamma_rate",
+        "probe_success_rate", "probe_relative_gain", "probe_efficiency", "probe_cost", "quality_x_distance",
+    };
+    return names;
+}
+
 LinearUcbModel::FeatureVector LinearUcbModel::features(
     const LocalSearchAllocationContext& context) {
     const double quality_gap = bounded_nonnegative(
@@ -274,6 +292,8 @@ void OnlineActionLearner::reset() {
         model.reset();
     }
     observation_counts = {};
+    feature_sums = {};
+    feature_squared_sums = {};
     lower_archive.clear();
 }
 
@@ -354,7 +374,34 @@ void OnlineActionLearner::update(
     log_cost_models[action_index].update(
         context,
         std::log1p(std::max(0.0, incremental_cost_units)));
+    const LinearUcbModel::FeatureVector values = LinearUcbModel::feature_values(context);
+    for (std::size_t feature = 0; feature < values.size(); ++feature) {
+        feature_sums[action_index][feature] += values[feature];
+        feature_squared_sums[action_index][feature] += values[feature] * values[feature];
+    }
     ++observation_counts[action_index];
+}
+
+std::array<ActionModelSnapshot, 3> OnlineActionLearner::model_snapshots() const {
+    constexpr std::array<LocalSearchAction, 3> actions = {
+        LocalSearchAction::Weak, LocalSearchAction::Medium, LocalSearchAction::Strong};
+    std::array<ActionModelSnapshot, 3> snapshots{};
+    for (std::size_t index = 0; index < snapshots.size(); ++index) {
+        auto& snapshot = snapshots[index];
+        snapshot.action = actions[index];
+        snapshot.observations = observation_counts[index];
+        snapshot.reward_coefficients = reward_models[index].coefficient_values();
+        snapshot.log_cost_coefficients = log_cost_models[index].coefficient_values();
+        if (snapshot.observations <= 0) continue;
+        const double count = static_cast<double>(snapshot.observations);
+        for (std::size_t feature = 0; feature < LinearUcbModel::FEATURE_COUNT; ++feature) {
+            const double mean = feature_sums[index][feature] / count;
+            const double second_moment = feature_squared_sums[index][feature] / count;
+            snapshot.feature_means[feature] = mean;
+            snapshot.feature_standard_deviations[feature] = std::sqrt(std::max(0.0, second_moment - mean * mean));
+        }
+    }
+    return snapshots;
 }
 
 std::vector<std::pair<const Individual*, double>>

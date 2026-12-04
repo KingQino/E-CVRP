@@ -56,6 +56,10 @@ public:
     void update(
         const LocalSearchAllocationContext& context,
         double target);
+    [[nodiscard]] const FeatureVector& coefficient_values() const;
+    [[nodiscard]] static FeatureVector feature_values(
+        const LocalSearchAllocationContext& context);
+    [[nodiscard]] static const std::array<const char*, FEATURE_COUNT>& feature_names();
 
 private:
     using Matrix =
@@ -73,6 +77,19 @@ private:
     [[nodiscard]] static double dot(
         const FeatureVector& first,
         const FeatureVector& second);
+};
+
+// Final reward and log-cost model of one action, with the mean and standard deviation of each model feature over
+// the observations the model was updated with (-ma_model_log 1, written to intensity-model.tsv).
+struct ActionModelSnapshot {
+    using FeatureVector = LinearUcbModel::FeatureVector;
+
+    LocalSearchAction action{LocalSearchAction::Weak};
+    int observations{};
+    FeatureVector feature_means{};
+    FeatureVector feature_standard_deviations{};
+    FeatureVector reward_coefficients{};
+    FeatureVector log_cost_coefficients{};
 };
 
 struct LocalSearchActionDecision {
@@ -108,6 +125,7 @@ public:
         LocalSearchAction action) const;
     [[nodiscard]] int observation_count(
         LocalSearchAction action) const;
+    [[nodiscard]] std::array<ActionModelSnapshot, 3> model_snapshots() const;
 
 private:
     struct LowerArchiveEntry {
@@ -118,6 +136,8 @@ private:
     std::array<LinearUcbModel, 3> reward_models;
     std::array<LinearUcbModel, 3> log_cost_models;
     std::array<int, 3> observation_counts{};
+    std::array<LinearUcbModel::FeatureVector, 3> feature_sums{};
+    std::array<LinearUcbModel::FeatureVector, 3> feature_squared_sums{};
     std::vector<LowerArchiveEntry> lower_archive;
     double action_cost_weight_value{DEFAULT_ACTION_COST_WEIGHT};
 };

@@ -8,6 +8,9 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
 #include <memory>
 #include <numeric>
 #include <random>
@@ -243,4 +246,54 @@ TEST_F(MaTest, AllAllocationPoliciesRun) {
         EXPECT_LT(cost, INFEASIBLE) << local_search_policy_name(policy);
         expect_valid_upper_solution(*search.verified_best, fresh_instance);
     }
+}
+
+// -ma_model_log writes the final learner models and does not change the run.
+TEST_F(MaTest, ModelLogWritesFinalModelsWithoutChangingTheRun) {
+    const fs::path stats = fs::temp_directory_path() / "ecvrp_model_log_test";
+    fs::remove_all(stats);
+    double costs[2];
+    for (int with_model_log = 0; with_model_log < 2; ++with_model_log) {
+        Case fresh_instance((fs::path(__FILE__).parent_path().parent_path() / "data").string(), "E-n29-k4-s7.evrp");
+        Parameters params = make_ma_params();
+        params.ma_pop_size = 50;
+        params.ma_ls_policy = LocalSearchPolicy::OnlineIndividual;
+        params.ma_unrestricted_credit_rho = 0.0;
+        params.ma_model_log = with_model_log == 1;
+        params.enable_logging = true;
+        params.k_stats_path = (stats / std::to_string(with_model_log)).string();
+        auto preprocessor = std::make_unique<Preprocessor>(fresh_instance, params);
+        preprocessor->max_evals_ = 20'000.0;
+        Ma search(params.seed, &fresh_instance, preprocessor.get());
+        costs[with_model_log] = search.run();
+    }
+    EXPECT_DOUBLE_EQ(costs[0], costs[1]);
+    const fs::path run_directory = fs::path("MA") / "E-n29-k4-s7" / std::to_string(make_ma_params().seed);
+    EXPECT_FALSE(fs::exists(stats / "0" / run_directory / "intensity-model.tsv"));
+    std::ifstream in(stats / "1" / run_directory / "intensity-model.tsv");
+    ASSERT_TRUE(in.good());
+    std::string line;
+    std::getline(in, line);
+    EXPECT_EQ(line, "action\tfeature\tobservations\tfeature_mean\tfeature_std\treward_coefficient\t"
+                    "reward_standardized_effect\tlog_cost_coefficient\tlog_cost_standardized_effect");
+    int rows = 0;
+    int total_observations = 0;
+    while (std::getline(in, line)) {
+        std::istringstream fields(line);
+        std::string action, feature;
+        int observations = 0;
+        double mean = 0.0, sd = 0.0, reward = 0.0, reward_effect = 0.0, cost = 0.0, cost_effect = 0.0;
+        fields >> action >> feature >> observations >> mean >> sd >> reward >> reward_effect >> cost >> cost_effect;
+        EXPECT_NEAR(reward_effect, reward * sd, 1e-9 * (1.0 + std::fabs(reward * sd)));
+        EXPECT_NEAR(cost_effect, cost * sd, 1e-9 * (1.0 + std::fabs(cost * sd)));
+        EXPECT_GE(sd, 0.0);
+        if (feature == "intercept") {
+            EXPECT_DOUBLE_EQ(sd, 0.0);
+            total_observations += observations;
+        }
+        ++rows;
+    }
+    EXPECT_EQ(rows, 42);
+    EXPECT_GT(total_observations, 0);
+    fs::remove_all(stats);
 }

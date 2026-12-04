@@ -162,6 +162,7 @@ void CommandLine::parse_parameters(Parameters& params) const {
         params.ma_unrestricted_credit_rho = get_double("ma_unrestricted_credit_rho", params.ma_unrestricted_credit_rho);
         params.ma_ls_depth = parse_ma_ls_depth(get_string("ma_ls_depth", local_search_depth_profile_name(params.ma_ls_depth)));
         params.ma_action_cost_weight = get_double("ma_action_cost_weight", params.ma_action_cost_weight);
+        params.ma_model_log = get_bool("ma_model_log", params.ma_model_log);
         // TwoStageAlns; the basin_* names are accepted as legacy aliases.
         params.alns_start_deviation = get_double_alias("alns_start_dev", "basin_start_dev", params.alns_start_deviation);
         params.alns_decay = get_double_alias("alns_decay", "basin_decay", params.alns_decay);
@@ -218,6 +219,7 @@ void CommandLine::display_help() {
               << "  -ma_unrestricted_credit_rho [double] : MA Elite Unrestricted credit per ordinary LS distance call, online policy only (default: 0.20)\n"
               << "  -ma_ls_depth [d1..d6]                : MA local-search depth profile (default: d5)\n"
               << "  -ma_action_cost_weight [double]      : MA weight of the cost term in the online action score (default: 0.02)\n"
+              << "  -ma_model_log [0|1]                  : MA with -log 1: write the final learner models to intensity-model.tsv (default: 0)\n"
               << "  -alns_start_dev [double]             : TwoStageAlns initial record-deviation gap (default: 0.0167)\n"
               << "  -alns_decay [double]                 : TwoStageAlns adaptive-weight decay (default: 0.99)\n"
               << "  -alns_score_acc [double]             : TwoStageAlns score for accepted solutions (default: 2.0)\n"

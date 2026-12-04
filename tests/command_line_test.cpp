@@ -171,6 +171,7 @@ TEST(CommandLineTest, ParseMaParameters) {
         "-ma_unrestricted_credit_rho", "0.1",
         "-ma_ls_depth", "d3",
         "-ma_action_cost_weight", "0.05",
+        "-ma_model_log", "1",
         "-low_margin", "1.1",
     };
     constexpr int argc = std::size(argv);
@@ -192,6 +193,7 @@ TEST(CommandLineTest, ParseMaParameters) {
     EXPECT_DOUBLE_EQ(params.ma_parent_pool_ratio, 0.2);
     EXPECT_DOUBLE_EQ(params.ma_unrestricted_credit_rho, 0.1);
     EXPECT_EQ(params.ma_ls_depth, LocalSearchDepthProfile::D3);
+    EXPECT_TRUE(params.ma_model_log);
     EXPECT_DOUBLE_EQ(params.ma_action_cost_weight, 0.05);
     EXPECT_DOUBLE_EQ(params.low_opt_trigger_margin, 1.1);
 }

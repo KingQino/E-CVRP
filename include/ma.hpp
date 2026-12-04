@@ -77,6 +77,7 @@ public:
     LocalSearchDepthProfile ls_depth_profile;
     LocalSearchDepthConfig ls_depth_config;
     double action_cost_weight;
+    bool model_log{false};                      // -ma_model_log 1: write intensity-model.tsv
     double unrestricted_credit_rho;
     double parent_pool_ratio;
     double verified_upper_ratio;                // share of x* x P_U offspring
@@ -155,6 +156,7 @@ private:
 
     void open_log_for_local_search();
     void close_log_for_local_search();
+    void write_intensity_model() const;
     void flush_local_search_log();
     void write_allocation_snapshot();
     void write_elite_snapshot();
