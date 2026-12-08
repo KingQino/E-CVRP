@@ -8,7 +8,7 @@
 #     <id>/                        one directory per row of experiments.tsv
 #       build/Run                  copy of the solver binary
 #       build/instances.txt        instance list used by the Slurm array
-#       build/script.slurm         Slurm array job (one task per instance, 10 runs per task)
+#       build/script.slurm         Slurm array job (one task per instance, 20 runs per task)
 #       build/log/                 Slurm output, one file per array task
 #       data -> source/data
 #       stats/<ALGORITHM>/<instance>/...   solver output (see docs/scripts.md)
@@ -26,13 +26,13 @@ experiments_file="${ECVRP_EXPERIMENTS:-$hpc_dir/experiments.tsv}"
 instances_file="${ECVRP_INSTANCES:-$hpc_dir/instances.txt}"
 results_dir="${ECVRP_RESULTS:-$root_dir/results}"
 
-# Arguments passed to every run: max-evals stopping criterion, 10 runs (seeds 1-10) in parallel, logging on.
+# Arguments passed to every run: max-evals stopping criterion, 20 runs (seeds 1-20) in parallel, logging on.
 common_args="${ECVRP_COMMON_ARGS:--stp 0 -mth 1 -log 1}"
-runs_per_instance=10
+runs_per_instance=20  # must equal MAX_TRIALS in main.cpp
 
 # Slurm resources (QMUL Apocrita defaults; adjust for other clusters).
 slurm_partition="${ECVRP_PARTITION:-compute}"
-slurm_cpus="${ECVRP_CPUS:-10}"
+slurm_cpus="${ECVRP_CPUS:-20}"
 slurm_mem_per_cpu="${ECVRP_MEM_PER_CPU:-1G}"
 slurm_time_limit="${ECVRP_TIME_LIMIT:-04:00:00}"
 slurm_extra="${ECVRP_SLURM_EXTRA:-}"            # e.g. "--account=myproject --qos=normal"
@@ -106,7 +106,7 @@ validate_inputs() {
     return "$missing"
 }
 
-# Array indices (0-based) of the instances whose 10 runs are not all finished for one experiment.
+# Array indices (0-based) of the instances whose runs are not all finished for one experiment.
 missing_indices() {
     local id="$1" algorithm folder index=0 name stem seed complete
     IFS=$'\t' read -r algorithm _ <<< "$(experiment_row "$id")"

@@ -2,12 +2,12 @@
 
 The scripts in [`scripts/hpc/`](../scripts/hpc) run B-LAHC, BA-BMA and TwoStageAlns on a Slurm cluster:
 
-- all 133 instances (WCCI2020, WCCI2020-Extension, EVRPTW);
+- the 113 distinct instances (WCCI2020, WCCI2020-Extension, EVRPTW; see [`data/EVRPTW/duplicates.tsv`](../data/EVRPTW/duplicates.tsv) for the 20 removed duplicates);
 - max-evals stopping criterion (`-stp 0`);
-- 10 independent runs per instance (seeds 1-10, run in parallel by `-mth 1`);
+- 20 independent runs per instance (seeds 1-20, run in parallel by `-mth 1` on 20 CPUs);
 - one Slurm array per algorithm, one array task per instance.
 
-That is 3 algorithms × 133 instances × 10 runs = 3,990 runs in 399 array tasks.
+That is 3 algorithms × 113 instances × 20 runs = 6,780 runs in 339 array tasks.
 
 ## Overview
 
@@ -104,12 +104,12 @@ tail -f MA/build/log/ecvrp-MA-<job_id>_<index>.out
 
 ```text
 experiment            finished  missing array indices
-LAHC                   133/133  none
-MA                     131/133  15-16
-TWOSTAGEALNS           133/133  none
+LAHC                   113/113  none
+MA                     111/113  15-16
+TWOSTAGEALNS           113/113  none
 ```
 
-An instance counts as finished when all 10 `solution.<instance>.txt` files and `stats.<instance>.evrp` exist. The script also lists Slurm logs that mention a time limit, an out-of-memory kill or a solver error.
+An instance counts as finished when all 20 `solution.<instance>.txt` files and `stats.<instance>.evrp` exist. The script also lists Slurm logs that mention a time limit, an out-of-memory kill or a solver error.
 
 Once an experiment has no jobs left in the queue, resubmit only its missing indices:
 
@@ -137,8 +137,8 @@ This writes tab-separated tables to `./results/`. It can be run on partial resul
 | `runs-all.tsv` | one row per run: experiment, algorithm, dataset, instance, seed, objective |
 | `objective-all.tsv` | per experiment and instance: runs, min, mean, std, max |
 | `objective-wide.tsv` | one row per instance with `<id>_min`, `<id>_mean` and `<id>_std` for each experiment (for comparison tables) |
-| `objective-legacy-<id>.txt` | per experiment, in `instances.txt` order: min, mean and std of each instance on three lines, two decimals (`NA` if not all 10 runs finished), as in CEVRP-with-Adaptive-Selection |
-| `ma-search-budget.tsv` | MA only: evaluations spent on ordinary local search, Elite Unrestricted, the follower and other work, summed over the 10 runs |
+| `objective-legacy-<id>.txt` | per experiment, in `instances.txt` order: min, mean and std of each instance on three lines, two decimals (`NA` if not all 20 runs finished), as in CEVRP-with-Adaptive-Selection |
+| `ma-search-budget.tsv` | MA only: evaluations spent on ordinary local search, Elite Unrestricted, the follower and other work, summed over the 20 runs |
 
 The objective is the first line of each `solution.<instance>.txt`, which has 5 decimals; the TSV tables keep 5 decimals and the legacy files round to 2. The `stats.<instance>.evrp` files written by the solver round to 2 decimals. Use `runs-all.tsv` for paired statistical tests, because the seeds are the same across algorithms.
 
@@ -189,7 +189,7 @@ Each id gets its own directory and Slurm array, so variants of the same algorith
 | `ECVRP_INSTANCES` | `scripts/hpc/instances.txt` | instance list |
 | `ECVRP_COMMON_ARGS` | `-stp 0 -mth 1 -log 1` | arguments added to every run |
 | `ECVRP_PARTITION` | `compute` | Slurm partition |
-| `ECVRP_CPUS` | `10` | CPUs per array task (one per run) |
+| `ECVRP_CPUS` | `20` | CPUs per array task (one per run) |
 | `ECVRP_MEM_PER_CPU` | `1G` | memory per CPU |
 | `ECVRP_TIME_LIMIT` | `04:00:00` | wall-clock limit per array task |
 | `ECVRP_SLURM_EXTRA` | (empty) | extra `sbatch` options, e.g. `--account=<project>` |
@@ -201,7 +201,7 @@ Slurm settings are written into `script.slurm` by `setup-one.sh`/`setup-all.sh`,
 
 ## Resources
 
-Each array task runs its 10 seeds in parallel with OpenMP, so it requests 10 CPUs.
+Each array task runs its 20 seeds in parallel with OpenMP, so it requests 20 CPUs.
 
 Max-evals runs are short. Single runs on the largest instance, X-n1001-k43, measured on a shared 2-core machine:
 

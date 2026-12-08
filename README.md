@@ -33,7 +33,7 @@ For all command-line options:
 
 ## Running on HPC
 
-To run all three algorithms on the 133 instances on a Slurm cluster (10 runs per instance, max-evals), use the scripts in [`scripts/hpc/`](scripts/hpc):
+To run all three algorithms on the 113 distinct instances on a Slurm cluster (20 runs per instance, max-evals), use the scripts in [`scripts/hpc/`](scripts/hpc):
 
 ```shell
 # on the cluster, from the directory that should hold the experiment (results are written next to source/)

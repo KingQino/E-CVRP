@@ -19,7 +19,7 @@ namespace fs = std::filesystem;
 using namespace std;
 using namespace magic_enum;
 
-#define MAX_TRIALS 10
+#define MAX_TRIALS 20
 
 void run_algorithm(const int run, const Parameters* params, const int seed, vector<double>& perf_of_trials) {
     auto* instance = new Case(params->k_data_path, params->instance);
